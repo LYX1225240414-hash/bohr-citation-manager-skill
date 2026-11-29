@@ -61,6 +61,7 @@ description: 参考文献与引用管理工作流，按论断句定位插入引�
 - **去重**：按 DOI（最高优先）→ 题名归一化（大小写/标点/中英题名）→ 作者+年份+venue 建立 `normalized_key`；预印本与正式版、期刊与会议版本、不同数据库字段差异归为一条，并在 `change_log` 写明合并依据。同名作者的不同文献不得误合并，歧义写入 `uncertainties`。
 - **格式转换**：用 `format` 子命令机械渲染，不要凭记忆手写条目——
   ```bash
+  R=/skills/weekly-skill/resources/scripts/ref_lint.py
   python3 "$R" format --refs /app/work/refs.bib --style gbt7714,apa --out /app/output
   cat /app/output/reference_list_formatted.md
   ```
