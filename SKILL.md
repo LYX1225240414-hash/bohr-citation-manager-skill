@@ -59,13 +59,7 @@ description: 参考文献与引用管理工作流，按论断句定位插入引�
 
 ### 第 4 步：条目归并、格式转换与来源核验（收得净、对得上）
 - **去重**：按 DOI（最高优先）→ 题名归一化（大小写/标点/中英题名）→ 作者+年份+venue 建立 `normalized_key`；预印本与正式版、期刊与会议版本、不同数据库字段差异归为一条，并在 `change_log` 写明合并依据。同名作者的不同文献不得误合并，歧义写入 `uncertainties`。
-- **格式转换**：用 `format` 子命令机械渲染，不要凭记忆手写条目——
-  ```bash
-  R=/skills/weekly-skill/resources/scripts/ref_lint.py
-  python3 "$R" format --refs /app/work/refs.bib --style gbt7714,apa --out /app/output
-  cat /app/output/reference_list_formatted.md
-  ```
-  它按 GB/T 7714—2015（作者全大写+名缩写、`[J]/[C]/[M]/[D]` 类型标识、卷(期): 起-止页、`DOI:`）与 APA 7（`姓, 名首字母. (年). 题名. 刊名, 卷(期), 页. https://doi.org/…`）渲染，并把缺 `author/title/year/journal/pages/doi` 的条目逐条列在“待补齐字段”里。**按该清单回原文补齐；补不出的写进 `uncertainties` 标注“原文未述”，绝不编造卷期页或 DOI。**
+- **格式转换**：按目标规范补齐作者、年份、题名、venue、卷期页、DOI、文献类型标识；中英文混排标点按规范统一，字段缺失标注“原文未述”。
 - **来源核验**：可用的 DOI 或数据库信息逐条核对，标记 `verified` 为 true/false/unchecked；无法核验不得写成“已核实”。
 
 ### 第 5 步：三重自检与回修（关键）
@@ -93,11 +87,6 @@ cat /app/work/ref_report.md
 | `metadata_missing` | 缺作者或年份 | 补齐；原文确实没有则标 `原文未述` 并进 uncertainties |
 | `style_inconsistent` | 部分条目有 DOI/年份、部分没有 | 统一风格：要么全补，要么统一省略并说明 |
 | `cite_placement` | 同一处堆叠 4 个以上引用 | 确认是否每个论断都有对应来源，避免"整段末尾堆引用" |
-
-条目格式统一（六类动作里的 format）由脚本渲染，不手写；先转一遍拿到缺字段清单，再回原文补：
-```bash
-python3 "$R" format --refs /app/work/refs.bib --style gbt7714,apa --out /app/output
-```
 
 疑似重复条目取归并候选（**不自动合并**，预印本/正式版/中英题名需看 DOI 与卷期判断）：
 ```bash
