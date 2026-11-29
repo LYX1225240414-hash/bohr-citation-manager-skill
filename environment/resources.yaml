@@ -1,5 +1,5 @@
 name: citation-manager
-version: 1.3.0
+version: 1.4.0
 entrypoint: ../SKILL.md
 bundle_root: ..
 description: >
@@ -55,3 +55,4 @@ runtime:
 changelog:
   - "1.2.0: 重号改为只统计参考文献列表内部重复，正文多次引用同一编号仅记 repeated_citations 提示；--out 兼容目录或文件名。"
   - "1.3.0: 新增 placement 子命令，机械回查 citation_map 的论断/证据短引、ref_id、锚点与匹配依据；文档与脚本子命令保持一致。"
+  - "1.4.0: 新增 format 子命令：按 GB/T 7714—2015 与 APA 7 机械渲染条目并输出缺字段清单（此前只有规则文档、无执行实现）；新增 selfcheck.py 交付前自检。"
