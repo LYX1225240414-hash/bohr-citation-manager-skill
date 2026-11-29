@@ -59,7 +59,12 @@ description: 参考文献与引用管理工作流，按论断句定位插入引�
 
 ### 第 4 步：条目归并、格式转换与来源核验（收得净、对得上）
 - **去重**：按 DOI（最高优先）→ 题名归一化（大小写/标点/中英题名）→ 作者+年份+venue 建立 `normalized_key`；预印本与正式版、期刊与会议版本、不同数据库字段差异归为一条，并在 `change_log` 写明合并依据。同名作者的不同文献不得误合并，歧义写入 `uncertainties`。
-- **格式转换**：按目标规范补齐作者、年份、题名、venue、卷期页、DOI、文献类型标识；中英文混排标点按规范统一，字段缺失标注“原文未述”。
+- **格式转换**：用 `format` 子命令机械渲染，不要凭记忆手写条目——
+  ```bash
+  python3 "$R" format --refs /app/work/refs.bib --style gbt7714,apa --out /app/output
+  cat /app/output/reference_list_formatted.md
+  ```
+  它按 GB/T 7714—2015（作者全大写+名缩写、`[J]/[C]/[M]/[D]` 类型标识、卷(期): 起-止页、`DOI:`）与 APA 7（`姓, 名首字母. (年). 题名. 刊名, 卷(期), 页. https://doi.org/…`）渲染，并把缺 `author/title/year/journal/pages/doi` 的条目逐条列在“待补齐字段”里。**按该清单回原文补齐；补不出的写进 `uncertainties` 标注“原文未述”，绝不编造卷期页或 DOI。**
 - **来源核验**：可用的 DOI 或数据库信息逐条核对，标记 `verified` 为 true/false/unchecked；无法核验不得写成“已核实”。
 
 ### 第 5 步：三重自检与回修（关键）
@@ -88,6 +93,11 @@ cat /app/work/ref_report.md
 | `style_inconsistent` | 部分条目有 DOI/年份、部分没有 | 统一风格：要么全补，要么统一省略并说明 |
 | `cite_placement` | 同一处堆叠 4 个以上引用 | 确认是否每个论断都有对应来源，避免"整段末尾堆引用" |
 
+条目格式统一（六类动作里的 format）由脚本渲染，不手写；先转一遍拿到缺字段清单，再回原文补：
+```bash
+python3 "$R" format --refs /app/work/refs.bib --style gbt7714,apa --out /app/output
+```
+
 疑似重复条目取归并候选（**不自动合并**，预印本/正式版/中英题名需看 DOI 与卷期判断）：
 ```bash
 python3 "$R" merge --single /app/work/manuscript.md --out /app/work
@@ -114,6 +124,18 @@ cat /app/work/placement_report.md
 
 ### 第 6 步：输出可核验产物
 写 `/app/output/result.json`、可编辑稿件与同步文献表；确认 `case_id` 已回填、`output_contract` 字段齐全、`verification` 含计数、`uncertainties` 与 `change_log` 如实填写。
+
+### 第 7 步：交付前自检（必跑，最后一步）
+
+全部产物写完后**再跑一次自检**，逐项核对：合同字段是否齐全、case_id 是否与输入一致、status 是否与实际内容相符（有未解决项却写 success 会被判失真）、result.json 里引用的 `/app/output` 文件是否真的写出、计数分子有没有大于分母、条目锚点是否齐。
+
+```bash
+python3 /skills/weekly-skill/resources/scripts/selfcheck.py \
+  --result /app/output/result.json --contract /input/case.json --out /app/output
+cat /app/output/self_audit.md
+```
+
+`self_audit.json` 的 `ready=false` 时必须处理：**fail 项逐个修**（缺合同字段、case_id 不符、status 谎报、引用的文件不存在、分子>分母），**warn 项逐条判断**（锚点缺失的条目要么补位置字段、要么移入 uncertainties）。修完重跑，直到 `ready=true`；确实无法处理的，要在 uncertainties 里写明原因。这份自检报告本身就是可核验记录，随产物一并保留。
 
 ## 异常处理
 
