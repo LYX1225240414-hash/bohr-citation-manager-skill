@@ -1,20 +1,20 @@
 name: citation-manager
-version: 1.6.0
+version: 1.7.0
 entrypoint: ../SKILL.md
 bundle_root: ..
 description: >
   参考文献与引用管理 Skill 的资源清单。执行内核为 resources/scripts/ref_lint.py：
-  gaps 逐句检出「需要来源但未挂引用」的论断（挂得对的前置）；
-  renumber 按正文首次出现顺序连锁重排编号并核验连续性/孤儿/悬空（编得顺）；
+  autocite 逐句判「是否需要来源」，高置信句直接插入标记并产出改写后的正文与 citation_map
+  （挂得对，且直接改变交付物）；renumber 按正文首次出现顺序连锁重排编号并核验连续性/孤儿/悬空（编得顺）；
   check 核验正文—列表一一对应与条目质量；merge 给重复条目归并建议；
-  placement 回查 citation_map 的 claim/evidence/ref_id/锚点是否真实可回查。
+  placement 回查 citation_map 的 claim/evidence/ref_id/锚点是否真实可回查；gaps 给出缺口诊断清单。
 
 resources:
   - path: resources/scripts/ref_lint.py
     kind: executable
     runtime: python3
     entry: "python3 resources/scripts/ref_lint.py"
-    subcommands: [check, merge, placement, gaps, renumber]
+    subcommands: [check, merge, placement, autocite, gaps, renumber]
     requires: []          # 纯标准库
     supports:
       citation_styles: ["numbered [1]", "superscript", "latex \\cite{key}"]
@@ -24,10 +24,16 @@ resources:
               "/app/work/merge_suggestions.json",
               "/app/work/placement_report.json", "/app/work/placement_report.md",
               "/app/work/gap_report.json", "/app/work/gap_report.md",
-              "/app/work/renumber_report.json", "/app/work/body.renumbered.md"]
+              "/app/work/renumber_report.json", "/app/work/body.renumbered.md",
+              "/app/work/body.cited.md", "/app/work/citation_map.json",
+              "/app/work/citation_actions.json", "/app/work/autocite_report.md"]
     outputs_note: >
       ref_report.json 的 verification_hint 给出 citation_resolvability /
       numbering_consistency / reference_coverage / dedup_clean / metadata_accuracy 五项计数口径。
+      autocite 产出四件可直接并入交付的产物：body.cited.md（插好标记的完整正文，可作 manuscript 底稿）、
+      citation_map.json（逐句 claim/ref_id/position/match_basis/evidence/confidence）、
+      citation_actions.json（每处插入的 before/after）、autocite_report.md。
+      只有高置信命中才插入，中低置信仅列候选，避免把文献硬配到不支持的论断上。
 
   - path: resources/checklist.md
     kind: doc
@@ -63,3 +69,4 @@ changelog:
   - "1.5.0: 新增 gaps 逐句引用缺口检测与 renumber 首次出现顺序编号重排（正文标记同步、连续性/孤儿/悬空报告）。"
   - "1.4.0: 新增 format 子命令：按 GB/T 7714—2015 与 APA 7 机械渲染条目并输出缺字段清单（此前只有规则文档、无执行实现）；新增 selfcheck.py 交付前自检。"
   - "1.6.0: SKILL 恢复 v1.3.0 交付契约骨架（未改写任何步骤），仅在第 2、3 步末尾各追加一句 gaps/renumber 调用说明。"
+  - "1.7.0: 新增 autocite，逐句判需否来源并直接插入高置信引用，产出 body.cited.md / citation_map.json / citation_actions.json；SKILL 第 2 步把那句只出报告的 gaps 提示换成 autocite。"
