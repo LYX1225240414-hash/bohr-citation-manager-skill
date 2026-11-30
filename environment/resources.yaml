@@ -1,17 +1,20 @@
 name: citation-manager
-version: 1.4.0
+version: 1.5.0
 entrypoint: ../SKILL.md
 bundle_root: ..
 description: >
-  参考文献与引用管理 Skill 的资源清单。执行内核为 resources/scripts/ref_lint.py，
-  负责正文编号与文后列表的一致性核验、重复条目检出与归并建议。
+  参考文献与引用管理 Skill 的资源清单。执行内核为 resources/scripts/ref_lint.py：
+  gaps 逐句检出「需要来源但未挂引用」的论断（挂得对的前置）；
+  renumber 按正文首次出现顺序连锁重排编号并核验连续性/孤儿/悬空（编得顺）；
+  check 核验正文—列表一一对应与条目质量；merge 给重复条目归并建议；
+  placement 回查 citation_map 的 claim/evidence/ref_id/锚点是否真实可回查。
 
 resources:
   - path: resources/scripts/ref_lint.py
     kind: executable
     runtime: python3
     entry: "python3 resources/scripts/ref_lint.py"
-    subcommands: [check, merge, placement]
+    subcommands: [check, merge, placement, gaps, renumber]
     requires: []          # 纯标准库
     supports:
       citation_styles: ["numbered [1]", "superscript", "latex \\cite{key}"]
@@ -19,7 +22,9 @@ resources:
     inputs: ["单文件（正文 + References/参考文献 标题）", "或 --body + --refs 两个文件"]
     outputs: ["/app/work/ref_report.json", "/app/work/ref_report.md",
               "/app/work/merge_suggestions.json",
-              "/app/work/placement_report.json", "/app/work/placement_report.md"]
+              "/app/work/placement_report.json", "/app/work/placement_report.md",
+              "/app/work/gap_report.json", "/app/work/gap_report.md",
+              "/app/work/renumber_report.json", "/app/work/body.renumbered.md"]
     outputs_note: >
       ref_report.json 的 verification_hint 给出 citation_resolvability /
       numbering_consistency / reference_coverage / dedup_clean / metadata_accuracy 五项计数口径。
