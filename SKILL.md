@@ -54,7 +54,7 @@ description: 参考文献与引用管理工作流，按论断句定位插入引�
 ### 第 2 步：论断级引用定位（挂得对）
 逐句识别哪些是需来源支撑的论断（数据、他人结论、方法来源、争议性判断），把引用插到**该论断所在句**而非段末或图注附近；一句多引和多句一引分别记录到 `citation_actions`。每条 `citation_map` 写明 `match_basis`：所引文献的主题、结论或数据为何能支撑该论断；证据不足的句子写入 `uncertainties`，不强行配文献。
 
-可先用内核 `resources/scripts/ref_lint.py gaps --body <正文路径> --out <输出目录>` 列出候选缺口（含数值、归因措辞、强断言比较等需来源的句子及其已挂引用情况），再逐句人工判定、补引。
+可先用内核把机械匹配那一层跑掉：`resources/scripts/ref_lint.py autocite --body <正文路径> --refs <文献列表> --out <输出目录>`。它对每个论断句判「是否需要来源」，高置信匹配的句子**直接把标记插到该句句末**，并写出 `body.cited.md`（可直接作为 `manuscript` 底稿）、`citation_map.json`（逐句 `claim` / `ref_id` / `position` / `match_basis` / `confidence`）与 `citation_actions.json`（每处插入的 before/after）。**中低置信句它一律不插**，只列候选——这些必须你自己逐句判定：真的支撑就补引，撑不住就写进 `uncertainties` 并说明缺什么证据，不为覆盖率硬配文献。插完后按 `check` 复核正文编号与文后列表是否仍一一对应。
 
 ### 第 3 步：编号与交叉引用连锁更新（编得顺）
 按正文出现顺序维护引用序号字典：插入、删除、调序、章节合并后立即重排，同步修改正文标记、交叉引用、图表注与附录引用、文后列表序号。重排后逐号回扫“正文编号 ↔ 文后条目”一一对应，统计连续性与孤儿引用数量写入 `verification.numbering_continuity`，不得留下跳号或悬空编号。
@@ -132,7 +132,7 @@ cat /app/work/placement_report.md
 
 ## 资源
 
-- `resources/scripts/ref_lint.py`：**执行内核**。`check` 检出悬空引用、未引条目、编号跳号/重号、首次引用顺序不符、重复条目、元数据缺失、风格不一致与引用堆叠；`merge` 给出重复条目归并候选（不自动合并）；`placement` 回查 `citation_map` 的论断短引、证据短引、ref_id、锚点、匹配依据与置信度是否真实可回查。重号只统计参考文献列表内部重复，正文多次引用同一编号仅记为 `repeated_citations` 提示。`--out` 可传目录（写入约定文件名）或直接传文件名，两种写法都不会报错。`gaps` 逐句列出需要来源支撑但未挂引用的候选缺口；`renumber` 按首次出现顺序重排编号并输出正文、映射表与连续性报告。纯标准库，无第三方依赖。
+- `resources/scripts/ref_lint.py`：**执行内核**。`check` 检出悬空引用、未引条目、编号跳号/重号、首次引用顺序不符、重复条目、元数据缺失、风格不一致与引用堆叠；`merge` 给出重复条目归并候选（不自动合并）；`placement` 回查 `citation_map` 的论断短引、证据短引、ref_id、锚点、匹配依据与置信度是否真实可回查。重号只统计参考文献列表内部重复，正文多次引用同一编号仅记为 `repeated_citations` 提示。`--out` 可传目录（写入约定文件名）或直接传文件名，两种写法都不会报错。`autocite` 逐句判「是否需要来源」，高置信句直接插入标记并产出 `body.cited.md` / `citation_map.json` / `citation_actions.json`，中低置信只列候选不插入；`gaps` 给出缺口清单（诊断用）；`renumber` 按首次出现顺序重排编号并输出正文、映射表与连续性报告。纯标准库，无第三方依赖。
 - `environment/resources.yaml`：资源清单、依赖、运行时与产物说明。
 - `resources/checklist.md`：自检与计数清单。
 - `resources/field_dict.md`：字段字典、锚点格式、去重判据与编号规则。
