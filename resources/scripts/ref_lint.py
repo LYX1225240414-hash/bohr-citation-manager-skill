@@ -699,6 +699,242 @@ def cmd_renumber(args):
     return 0
 
 
+STOPWORDS = frozenset("""
+this that with from were have been than also such into their there these those which using used
+between under after before study studies result results reported report shows show could would
+should about above more most only over other same when where while moreover however thus
+""".split())
+
+
+def _tokens(s):
+    out = []
+    for w in re.findall(r"[A-Za-z]{4,}", s or ""):
+        w = w.lower()
+        if w not in STOPWORDS and w not in out:
+            out.append(w)
+    return out
+
+
+ZH_STOP_HEAD = set("的了在和与或是为对从把被将着过也就都而及其之以于等")
+
+CAUSAL_CLAIM = re.compile(
+    r"降低了|提高了|提升了|增强了|减弱了|抑制了|促进了|改善了|减少了|增加了|"
+    r"导致|使得|证实|表明|说明|发现|显示出|"
+    r"increas\w+|decreas\w+|improv\w+|enhanc\w+|reduc\w+|suppress\w+|promot\w+|lead(?:s|ing)? to",
+    re.I,
+)
+
+
+def _clean_claim(sent):
+    """句子里可能带 markdown 标题行（标题没有句末标点，会和正文并成一句），去掉它们。"""
+    lines = [l.strip() for l in (sent or "").splitlines() if l.strip()]
+    while lines and lines[0].startswith("#"):
+        lines.pop(0)
+    return " ".join(lines).strip()[:200]
+
+
+def _zh_hits(sent, entry):
+    """中文没有分词器，用文献条目里的连续汉字片段做 3 字窗口回查，命中即算术语重合。
+
+    以虚词开头的窗口（的倍率 / 和界面）几乎在任何句子里都能命中，属于噪声，跳过。
+    """
+    hits = []
+    for frag in re.findall(r"[一-龥]{2,8}", entry or ""):
+        for k in range(0, max(1, len(frag) - 2)):
+            piece = frag[k:k + 3]
+            if len(piece) >= 2 and piece[0] not in ZH_STOP_HEAD and piece in sent and piece not in hits:
+                hits.append(piece)
+    return hits[:12]
+
+
+def _rank_refs(sent, entries):
+    st = _tokens(sent)
+    ranked = []
+    for rid, e in entries.items():
+        et = _tokens(e["raw"])
+        inter = [w for w in st if w in et]
+        zh = _zh_hits(sent, e["raw"])
+        sim = similar(sent, e["raw"])
+        hit = len(inter) + len(zh)
+        ranked.append({
+            "ref_id": rid, "hits": (inter + zh)[:8], "hit_count": hit,
+            "similarity": round(sim, 4),
+            "score": round(0.55 * min(1.0, hit / 2.0) + 0.45 * sim, 4),
+            "raw": e["raw"],
+        })
+    ranked.sort(key=lambda x: (-x["score"], -x["hit_count"], str(x["ref_id"])))
+    return ranked
+
+
+def _confidence(top):
+    """高置信才自动插入；其余只给候选，避免把文献硬配到不支持的论断上。
+
+    中文没有分词，字符级相似度天然偏低（中文长句与条目 ratio 常在 0.1 以下），
+    所以术语重合数比相似度更可靠：命中 3 个以上术语直接判高，命中 2 个且有一点
+    相似度也判高。
+    """
+    if not top:
+        return "low"
+    hit, sim = top["hit_count"], top["similarity"]
+    if hit >= 3:
+        return "high"
+    if hit >= 2 and sim >= 0.10:
+        return "high"
+    if hit >= 1 and sim >= 0.12:
+        return "medium"
+    if hit >= 2 or sim >= 0.30:
+        return "medium"
+    return "low"
+
+
+def cmd_autocite(args):
+    r"""按论断配引用，并直接改出带标记的稿件。
+
+    与只出报告的差距：本命令输出 body.cited.md（可直接当 manuscript 交付）、
+    citation_map.json（逐句 claim/ref_id/match_basis/confidence）、
+    citation_actions.json（每处插入的 before/after）。高置信才自动插入，
+    中低置信只列候选，交人工判定——不强行配文献。
+    """
+    body = read(args.body)
+    if not body.strip():
+        print(json.dumps({"ok": False, "error": "正文为空或路径不存在"}, ensure_ascii=False))
+        return 1
+    refs_text = read(args.refs) if args.refs else ""
+    if not refs_text.strip():
+        print(json.dumps({"ok": False, "error": "需要 --refs 提供文献列表，否则无从匹配"}, ensure_ascii=False))
+        return 1
+    entries, mode, _dup = parse_entries(refs_text)
+    BS = chr(92)
+    auto = not args.no_auto
+
+    items, inserts, pending = [], [], 0
+    cursor = 0
+    for sent in split_sentences(body):
+        start = _sent_offset(body, sent, cursor)
+        cursor = start + len(sent)
+        line = body.count("\n", 0, start) + 1
+        reasons = []
+        if NUMERIC_EVIDENCE.search(sent):
+            reasons.append("numeric_evidence")
+        if ATTRIBUTION.search(sent):
+            reasons.append("attribution")
+        if STRONG_CLAIM.search(sent):
+            reasons.append("strong_claim")
+        elif COMPARISON.search(sent):
+            reasons.append("comparison")
+        if CAUSAL_CLAIM.search(sent):
+            reasons.append("causal_claim")
+        if not reasons:
+            continue
+        claim = _clean_claim(sent)
+        probe = claim[:24]
+        where = body.find(probe, start) if probe else -1
+        if where >= 0:
+            line = body.count("\n", 0, where) + 1
+        if CITE_MARK.search(sent):
+            items.append({
+                "citation_id": "c%03d" % (len(items) + 1), "claim": claim,
+                "line": line, "action": "keep", "ref_id": "", "confidence": "medium",
+                "match_basis": "该句已有引用标记，核对所引条目是否真的支撑本句",
+                "evidence": CITE_MARK.findall(sent)[0][:80], "candidates": [],
+            })
+            continue
+
+        ranked = _rank_refs(sent, entries)
+        top = ranked[0] if ranked else None
+        conf = _confidence(top)
+        cid = "c%03d" % (len(items) + 1)
+        rec = {
+            "citation_id": cid, "claim": claim, "line": line, "sentence": sent[:200],
+            "ref_id": (str(top["ref_id"]) if top else ""),
+            "match_basis": ("术语重合 %s；行内相似度 %.2f" % (
+                ", ".join(top["hits"][:4]) or "无", top["similarity"])) if top else "文献库为空",
+            "evidence": ("refs: " + top["raw"][:120]) if top else "",
+            "confidence": conf,
+            "candidates": [{"ref_id": c["ref_id"], "score": c["score"],
+                            "hits": c["hits"][:4]} for c in ranked[:3]],
+        }
+        if top and conf == "high" and auto:
+            rid = str(top["ref_id"])
+            mark = (BS + "cite{" + rid + "}") if mode == "tex" else "[" + rid + "]"
+            seg_end = start + len(sent)
+            j = seg_end - 1
+            while j > start and body[j] in " \t\n":
+                j -= 1
+            while j > start and body[j] in "。！？!?.":
+                j -= 1
+            inserts.append((j + 1, mark))
+            rec["action"] = "insert"
+            rec["position"] = "L%d" % line
+        else:
+            rec["action"] = "suggest"
+            rec["position"] = "L%d" % line
+            pending += 1
+        items.append(rec)
+
+    cited = body
+    for pos, mark in sorted(inserts, reverse=True):
+        cited = cited[:pos] + mark + cited[pos:]
+
+    actions = []
+    for it in items:
+        if it["action"] != "insert":
+            continue
+        actions.append({
+            "action_id": "a%03d" % (len(actions) + 1), "type": "insert",
+            "before": it["claim"][:120], "after": it["claim"][:120] + " " + it["ref_id"],
+            "reason": it["match_basis"], "anchor": it["position"], "evidence": it["evidence"],
+        })
+
+    inserted = len(inserts)
+    kept = sum(1 for i in items if i["action"] == "keep")
+    report = {
+        "ok": True, "mode": mode, "refs": len(entries),
+        "claims": len(items), "inserted": inserted, "suggested": pending, "kept": kept,
+        "items": items,
+        "verification_hint": {
+            "placement_precision": "论断句 %d，其中已插入 %d、已有引用 %d、待人工判定 %d" % (
+                len(items), inserted, kept, pending),
+            "coverage": "自动插入只覆盖高置信项；中低置信必须人工判定后补引或写入 uncertainties",
+        },
+    }
+
+    outdir = _as_outdir(args.out)
+    (outdir / "body.cited.md").write_text(cited, encoding="utf-8")
+    (outdir / "citation_map.json").write_text(json.dumps(
+        [{k: i.get(k) for k in ("citation_id", "claim", "ref_id", "position",
+                                "match_basis", "evidence", "confidence")} for i in items],
+        ensure_ascii=False, indent=2), encoding="utf-8")
+    (outdir / "citation_actions.json").write_text(
+        json.dumps(actions, ensure_ascii=False, indent=2), encoding="utf-8")
+    (outdir / "autocite_report.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    md = ["# 论断级引用配写", "",
+          "- 文献 %d 条｜需来源的论断句 %d｜自动插入 %d｜待人工判定 %d｜保留原引用 %d" % (
+              len(entries), len(items), inserted, pending, kept), ""]
+    ins = [i for i in items if i["action"] == "insert"]
+    md += ["## 已插入（高置信）", ""]
+    md += ["- %s → [%s] %s" % (i["position"], i["ref_id"], i["claim"][:90]) for i in ins] or ["- 无"]
+    sug = [i for i in items if i["action"] == "suggest"]
+    md += ["", "## 待人工判定（未插入）", ""]
+    if sug:
+        for i in sug:
+            cand = i["candidates"][0] if i["candidates"] else None
+            md.append("- %s [%s] 候选 %s%s：%s" % (
+                i["position"], i["confidence"],
+                (cand["ref_id"] if cand else "无"),
+                ("(%.2f)" % cand["score"]) if cand else "",
+                i["claim"][:80]))
+    else:
+        md.append("- 无")
+    (outdir / "autocite_report.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+
+    print(json.dumps({k: report[k] for k in ("mode", "refs", "claims", "inserted",
+                                             "suggested", "kept")}, ensure_ascii=False))
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description="参考文献编号一致性与条目质量核验器")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -716,9 +952,12 @@ def main():
     g.add_argument("--body", required=True); g.add_argument("--out", required=True)
     rn = sub.add_parser("renumber")
     rn.add_argument("--body", required=True); rn.add_argument("--refs"); rn.add_argument("--out", required=True)
+    ac = sub.add_parser("autocite")
+    ac.add_argument("--body", required=True); ac.add_argument("--refs", required=True)
+    ac.add_argument("--out", required=True); ac.add_argument("--no-auto", action="store_true")
     a = ap.parse_args()
     return {"check": cmd_check, "merge": cmd_merge, "placement": cmd_placement,
-            "gaps": cmd_gaps, "renumber": cmd_renumber}[a.cmd](a) or 0
+            "gaps": cmd_gaps, "renumber": cmd_renumber, "autocite": cmd_autocite}[a.cmd](a) or 0
 
 
 if __name__ == "__main__":
