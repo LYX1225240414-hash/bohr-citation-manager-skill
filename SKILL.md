@@ -1,6 +1,6 @@
 ---
 name: citation-manager
-description: 参考文献与引用管理工作流，按论断句定位插入引用、连锁更新编号、合并重复文献、在 GB/T 7714 与 APA 等格式间转换，并逐条核验引用真实性与正文—文后一致性，交付可编辑稿件和引用证据表。内置纯标准库内核 ref_lint.py：gaps 逐句检出「需要来源但未挂引用」的论断，renumber 按首次出现顺序重排编号并核验连续性/孤儿/悬空，check 核验正文—列表对应，merge 给去重建议，placement 回查 citation_map 是否真实可回查。当用户要求插引用、补参考文献、重排编号、文献去重、统一参考文献格式或核对引用来源时使用。适用于期刊论文、学位论文、综述，支持中英文混排。
+description: 参考文献与引用管理工作流，按论断句定位插入引用、连锁更新编号、合并重复文献、在 GB/T 7714 与 APA 等格式间转换，并逐条核验引用真实性与正文—文后一致性，交付可编辑稿件和引用证据表。当用户要求插引用、补参考文献、重排编号、文献去重、统一参考文献格式或核对引用来源时使用。适用于期刊论文、学位论文、综述，支持中英文混排。
 ---
 
 # 参考文献与引用管理：挂得对、编得顺、收得净、对得上
@@ -52,31 +52,14 @@ description: 参考文献与引用管理工作流，按论断句定位插入引�
 打开并读取稿件与文献库的实际文件，记录段落数、章节、文献条目数、导出字段与目标规范到 `sources`。从 task.md / case.json 抽取目标格式、引用样式（顺序编码制/著者—出版年制/脚注）、禁止改动项，形成本轮**规则表**，后续每步重读。文件缺失或不可读 → `status: unable` 并写明路径。
 
 ### 第 2 步：论断级引用定位（挂得对）
+逐句识别哪些是需来源支撑的论断（数据、他人结论、方法来源、争议性判断），把引用插到**该论断所在句**而非段末或图注附近；一句多引和多句一引分别记录到 `citation_actions`。每条 `citation_map` 写明 `match_basis`：所引文献的主题、结论或数据为何能支撑该论断；证据不足的句子写入 `uncertainties`，不强行配文献。
 
-**先用内核把"该挂引用的句子"找出来，再决定挂哪篇**——靠通读全文凭印象找，长稿必漏：
-
-```bash
-R=/skills/weekly-skill/resources/scripts/ref_lint.py
-python3 "$R" gaps --body /app/work/manuscript.md --out /app/work
-cat /app/work/gap_report.md
-```
-
-`gaps` 逐句判定是否需要来源支撑，命中任一即算：含具体数值/百分比/单位/量级；含归因措辞（研究表明 / reported / et al.）；含强断言或比较（首次 / 显著提高 / compared with）。同时识别已有引用标记（`[n]`、`\cite{}`、`（作者, 年）`）。输出 `gap_report.json` 每句一行：`needs_citation` / `has_citation` / `gap` / `gap_type` / `suggested_action`，并按行号列出缺口句。
-
-拿到清单后逐个填：引用插到**该论断所在句**而非段末或图注附近；一句多引、多句一引分别记进 `citation_actions`；每条 `citation_map` 写明 `match_basis`（所引文献的主题/结论/数据为何能支撑该句）。**没有任何文献能支撑的句子不要硬配**，写进 `uncertainties` 并说明原因。`gap_report.json` 的 `gap_rate` 就是你的覆盖底稿，别用"通篇已核"代替计数。
+可先用内核 `resources/scripts/ref_lint.py gaps --body <正文路径> --out <输出目录>` 列出候选缺口（含数值、归因措辞、强断言比较等需来源的句子及其已挂引用情况），再逐句人工判定、补引。
 
 ### 第 3 步：编号与交叉引用连锁更新（编得顺）
+按正文出现顺序维护引用序号字典：插入、删除、调序、章节合并后立即重排，同步修改正文标记、交叉引用、图表注与附录引用、文后列表序号。重排后逐号回扫“正文编号 ↔ 文后条目”一一对应，统计连续性与孤儿引用数量写入 `verification.numbering_continuity`，不得留下跳号或悬空编号。
 
-插入、删除、调序、章节合并之后，**不要手工数编号**，让内核按正文首次出现顺序重排并核验：
-
-```bash
-python3 "$R" renumber --body /app/work/manuscript.md --refs /app/work/references.md --out /app/work
-cat /app/work/renumber_report.md
-```
-
-它输出 `body.renumbered.md`（正文标记已同步，`[2,3]` 这种原样保留，序号没变就不改写）、`renumber_report.json`（`mapping` 旧→新、`continuous` 连续性、`orphans_in_list` 列表有正文没引、`dangling_in_body` 正文引了列表没有）。把 `continuous`、孤儿数、悬空数写进 `verification.numbering_continuity`。
-
-重排后还要人工同步内核管不到的地方：图表注、附录、章节内的交叉引用文字（"见 3.2 节"）、以及文后列表本身的顺序——列表条目要按新编号重排，不能只改正文标记。
+可先用 `resources/scripts/ref_lint.py renumber --body <正文路径> --refs <文献列表> --out <输出目录>` 生成按正文首次出现顺序重排后的正文（`body.renumbered.md`）、新旧编号映射与连续性/孤儿/悬空报告，再逐号人工核对。
 
 ### 第 4 步：条目归并、格式转换与来源核验（收得净、对得上）
 - **去重**：按 DOI（最高优先）→ 题名归一化（大小写/标点/中英题名）→ 作者+年份+venue 建立 `normalized_key`；预印本与正式版、期刊与会议版本、不同数据库字段差异归为一条，并在 `change_log` 写明合并依据。同名作者的不同文献不得误合并，歧义写入 `uncertainties`。
@@ -149,7 +132,7 @@ cat /app/work/placement_report.md
 
 ## 资源
 
-- `resources/scripts/ref_lint.py`：**执行内核**。`check` 检出悬空引用、未引条目、编号跳号/重号、首次引用顺序不符、重复条目、元数据缺失、风格不一致与引用堆叠；`merge` 给出重复条目归并候选（不自动合并）；`placement` 回查 `citation_map` 的论断短引、证据短引、ref_id、锚点、匹配依据与置信度是否真实可回查。重号只统计参考文献列表内部重复，正文多次引用同一编号仅记为 `repeated_citations` 提示。`--out` 可传目录（写入约定文件名）或直接传文件名，两种写法都不会报错。纯标准库，无第三方依赖。
+- `resources/scripts/ref_lint.py`：**执行内核**。`check` 检出悬空引用、未引条目、编号跳号/重号、首次引用顺序不符、重复条目、元数据缺失、风格不一致与引用堆叠；`merge` 给出重复条目归并候选（不自动合并）；`placement` 回查 `citation_map` 的论断短引、证据短引、ref_id、锚点、匹配依据与置信度是否真实可回查。重号只统计参考文献列表内部重复，正文多次引用同一编号仅记为 `repeated_citations` 提示。`--out` 可传目录（写入约定文件名）或直接传文件名，两种写法都不会报错。`gaps` 逐句列出需要来源支撑但未挂引用的候选缺口；`renumber` 按首次出现顺序重排编号并输出正文、映射表与连续性报告。纯标准库，无第三方依赖。
 - `environment/resources.yaml`：资源清单、依赖、运行时与产物说明。
 - `resources/checklist.md`：自检与计数清单。
 - `resources/field_dict.md`：字段字典、锚点格式、去重判据与编号规则。
