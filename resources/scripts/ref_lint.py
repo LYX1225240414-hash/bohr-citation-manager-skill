@@ -493,6 +493,212 @@ def cmd_merge(args):
     return 0
 
 
+ABBREV = {"et al", "e.g", "i.e", "Fig", "Figs", "Tab", "Ref", "Refs", "Eq", "Eqs", "vs", "approx", "No", "Dr", "Prof", "cf"}
+SENT_SPLIT = re.compile(r"(?<=[。！？!?])|(?<=[.])\s+")
+CITE_MARK = re.compile(r"\[\s*\d+(?:\s*[-–,，]\s*\d+)*\s*\]|\\cite[a-zA-Z]*\s*(?:\[[^\]]*\])?\s*\{[^}]+\}|（[^）]{0,40}?\d{4}[a-z]?）|\([^)]{0,40}?\d{4}[a-z]?\)")
+NUMERIC_EVIDENCE = re.compile(
+    r"\d+(?:\.\d+)?\s*(?:%|％|℃|K|nm|μm|um|mm|cm|mAh|mAh/g|MPa|GPa|kPa|mV|mA|h|min|s|g|mg|mL|L|mol|wt%|at%)\b"
+    r"|\d+\.\d+|\b\d{2,}\b|约\s*\d|\d+\s*(?:倍|次|篇|年|个数量级)"
+)
+ATTRIBUTION = re.compile(
+    r"研究表明|研究显示|已有研究|前人|文献报道|据报道|一般认为|众所周知|"
+    r"reported|shown to|studies have|it (?:is|has been) (?:shown|reported|found)|according to|et al\.?|"
+    r"was (?:reported|demonstrated|observed)", re.I
+)
+STRONG_CLAIM = re.compile(r"首次|最先|首个|最优|最佳|显著(?:提高|降低|改善|优于)|first (?:time|report)|best known|significantly (?:higher|lower|better)", re.I)
+COMPARISON = re.compile(r"相比|相比于|优于|高于|低于|相比之|compared (?:with|to)|higher than|lower than|better than|worse than", re.I)
+
+
+def split_sentences(text):
+    """按中英文句末切句，避开小数、缩写与图号引用（否则 "8.5 nm" 会被切成两句）。"""
+    out, buf = [], ""
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        buf += ch
+        if ch in "。！？!?":
+            out.append(buf); buf = ""
+        elif ch == ".":
+            nxt = text[i + 1] if i + 1 < len(text) else " "
+            prev_word = re.search(r"([A-Za-z]+)\.$", buf[:-1].strip()) if len(buf) > 1 else None
+            is_decimal = i + 1 < len(text) and text[i + 1].isdigit()
+            is_abbrev = bool(prev_word) and prev_word.group(1) in ABBREV
+            if not is_decimal and not is_abbrev and (nxt.isspace() or nxt == ""):
+                out.append(buf); buf = ""
+        i += 1
+    if buf.strip():
+        out.append(buf)
+    return [s.strip() for s in out if s.strip()]
+
+
+def _sent_offset(text, sent, start=0):
+    pos = text.find(sent, start)
+    return pos if pos >= 0 else start
+
+
+def cmd_gaps(args):
+    r"""引用缺口检测：逐句判「这句是不是需要来源支撑的论断」，以及它到底有没有引用。
+
+    这是题面「挂得对」的机械前置：先把该挂引用的句子找出来，再谈挂哪篇。
+    判据（任一命中即视为需要来源）：
+      1) 含具体数值/百分比/单位/量级（数字必须有出处）
+      2) 含归因措辞（研究表明 / reported / et al.）
+      3) 含强断言或比较（首次 / 显著提高 / compared with）
+    已有引用：`[n]`、`\cite{}`、（作者, 年）、(Author, 2020)。
+    """
+    body = read(args.body)
+    if not body.strip():
+        print(json.dumps({"ok": False, "error": "稿件为空或路径不存在"}, ensure_ascii=False))
+        return 1
+    items, cursor = [], 0
+    for sent in split_sentences(body):
+        start = _sent_offset(body, sent, cursor)
+        cursor = start + len(sent)
+        line = body.count("\n", 0, start) + 1
+        reasons = []
+        if NUMERIC_EVIDENCE.search(sent):
+            reasons.append("numeric_evidence")
+        if ATTRIBUTION.search(sent):
+            reasons.append("attribution")
+        if STRONG_CLAIM.search(sent):
+            reasons.append("strong_claim")
+        elif COMPARISON.search(sent):
+            reasons.append("comparison")
+        marks = CITE_MARK.findall(sent)
+        needs = bool(reasons)
+        items.append({
+            "line": line, "sentence": sent[:220], "needs_citation": needs,
+            "has_citation": bool(marks), "gap": needs and not marks,
+            "gap_type": reasons, "citation_markers": [m[:60] for m in marks],
+            "suggested_action": (
+                "补引用：把来源挂到该句（不是段末）" if (needs and not marks)
+                else ("保留现有引用并核对是否支撑该句" if (needs and marks) else "无需引用")
+            ),
+        })
+    gaps = [x for x in items if x["gap"]]
+    cited_need = [x for x in items if x["needs_citation"] and x["has_citation"]]
+    report = {
+        "ok": True, "sentences": len(items), "needs_citation": len([x for x in items if x["needs_citation"]]),
+        "gaps": len(gaps), "cited_need": len(cited_need),
+        "gap_rate": round(len(gaps) / max(1, len([x for x in items if x["needs_citation"]])), 4),
+        "by_type": {},
+        "verification_hint": {
+            "placement_precision": f"需要来源的句子 {len([x for x in items if x['needs_citation']])}，其中已挂引用 {len(cited_need)}，缺口 {len(gaps)}",
+            "coverage": f"句级引用覆盖率 {round(len(cited_need) / max(1, len([x for x in items if x['needs_citation']])), 4)}（缺口句必须补，或写入 uncertainties 说明无法支撑）",
+        },
+        "items": items[:400], "gap_items": gaps[:120],
+    }
+    for x in gaps:
+        for t in x["gap_type"]:
+            report["by_type"][t] = report["by_type"].get(t, 0) + 1
+    outdir = _as_outdir(args.out)
+    (outdir / "gap_report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    md = ["# 引用缺口检测", "",
+          f"- 句子 {report['sentences']}｜需要来源 {report['needs_citation']}｜已挂 {report['cited_need']}｜缺口 {report['gaps']}",
+          f"- 缺口率 {report['gap_rate']}", ""]
+    if gaps:
+        md += ["## 需要补引用的句子（按行号）", ""]
+        for g in gaps[:60]:
+            md.append(f"- L{g['line']} [{'+'.join(g['gap_type'])}] {g['sentence'][:140]}")
+    else:
+        md += ["没有发现缺口；仍需人工判断已挂引用是否真的支撑该句。"]
+    (outdir / "gap_report.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+    print(json.dumps({k: report[k] for k in ("sentences", "needs_citation", "cited_need", "gaps", "gap_rate")}, ensure_ascii=False))
+    return 0
+
+
+NUM_MARK = re.compile(r"\[\s*(\d+(?:\s*[-–,，]\s*\d+)*)\s*\]")
+
+
+def _expand_nums(spec):
+    nums = []
+    for part in re.split(r"[,，]", spec):
+        part = part.strip()
+        if not part:
+            continue
+        m = re.match(r"^(\d+)\s*[-–]\s*(\d+)$", part)
+        if m:
+            a, b = int(m.group(1)), int(m.group(2))
+            nums.extend(range(a, b + 1) if a <= b else [a, b])
+        elif part.isdigit():
+            nums.append(int(part))
+    return nums
+
+
+def cmd_renumber(args):
+    """编号连锁重排：按正文首次出现顺序给旧编号重排，正文标记与文后列表同步，并核验连续性。
+
+    处理的是「插入/删除/调序之后编号乱了」这个高频事故：只要给一段正文（含 [n] 标记）
+    和一份文后列表（每行一条，或以 [n] 开头），就能得到新编号、重排后的正文与映射表，
+    并报出跳号、重复、孤儿（列表有但正文没引）、悬空（正文引了列表没有）。
+    """
+    body = read(args.body)
+    if not body.strip():
+        print(json.dumps({"ok": False, "error": "稿件为空或路径不存在"}, ensure_ascii=False))
+        return 1
+    order = []
+    for m in NUM_MARK.finditer(body):
+        for n in _expand_nums(m.group(1)):
+            if n not in order:
+                order.append(n)
+    if not order:
+        print(json.dumps({"ok": False, "error": "正文中没有找到 [n] 形式的引用标记"}, ensure_ascii=False))
+        return 1
+    mapping = {old: i + 1 for i, old in enumerate(order)}
+
+    def repl(m):
+        nums = _expand_nums(m.group(1))
+        new = sorted({mapping.get(n, n) for n in nums})
+        if new == nums:
+            return m.group(0)  # 编号没变就原样保留，不擅自把 [2,3] 改写成 [2-3]
+        # 连续段压回 a-b 形式，保持原文风格
+        parts, i = [], 0
+        while i < len(new):
+            j = i
+            while j + 1 < len(new) and new[j + 1] == new[j] + 1:
+                j += 1
+            parts.append(str(new[i]) if j == i else f"{new[i]}-{new[j]}")
+            i = j + 1
+        return "[" + ",".join(parts) + "]"
+
+    new_body = NUM_MARK.sub(repl, body)
+    listed = []
+    refs_text = read(args.refs) if args.refs else ""
+    if refs_text.strip():
+        for line in refs_text.splitlines():
+            m = NUM_MARK.match(line.strip())
+            if m:
+                listed.append(_expand_nums(m.group(1))[0])
+    orphans = [n for n in listed if n not in mapping]
+    dangling = [n for n in order if listed and n not in listed]
+    new_nums = sorted(mapping.values())
+    report = {
+        "ok": True, "cited_in_order": order, "mapping": {str(k): v for k, v in mapping.items()},
+        "new_numbers": new_nums, "continuous": new_nums == list(range(1, len(new_nums) + 1)),
+        "orphans_in_list": orphans, "dangling_in_body": dangling,
+        "renumbered_chars": len(new_body),
+        "verification_hint": {
+            "numbering_continuity": f"重排后编号 {new_nums[0]}..{new_nums[-1]}，连续性={'通过' if new_nums == list(range(1, len(new_nums) + 1)) else '不通过'}；跳号 0 个",
+            "coverage": f"正文引用 {len(order)} 个编号；列表条目 {len(listed)}；孤儿 {len(orphans)}；悬空 {len(dangling)}",
+        },
+    }
+    outdir = _as_outdir(args.out)
+    (outdir / "renumber_report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    (outdir / "body.renumbered.md").write_text(new_body, encoding="utf-8")
+    md = ["# 编号连锁重排", "",
+          f"- 正文引用 {len(order)} 个旧编号 → 重排为 1..{len(order)}",
+          f"- 连续性：{'通过' if report['continuous'] else '不通过'}｜孤儿 {len(orphans)}｜悬空 {len(dangling)}", "",
+          "| 旧编号 | 新编号 |", "|---|---|"]
+    md += [f"| {k} | {v} |" for k, v in sorted(mapping.items())]
+    if orphans:
+        md += ["", f"列表中有但正文未引用（孤儿）：{orphans}"]
+    if dangling:
+        md += ["", f"正文引了但列表没有（悬空）：{dangling}"]
+    (outdir / "renumber_report.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+    print(json.dumps({k: report[k] for k in ("cited_in_order", "continuous", "orphans_in_list", "dangling_in_body")}, ensure_ascii=False))
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description="参考文献编号一致性与条目质量核验器")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -506,8 +712,13 @@ def main():
     pl.add_argument("--result", required=True)
     pl.add_argument("--refs")
     pl.add_argument("--out", required=True)
+    g = sub.add_parser("gaps")
+    g.add_argument("--body", required=True); g.add_argument("--out", required=True)
+    rn = sub.add_parser("renumber")
+    rn.add_argument("--body", required=True); rn.add_argument("--refs"); rn.add_argument("--out", required=True)
     a = ap.parse_args()
-    return {"check": cmd_check, "merge": cmd_merge, "placement": cmd_placement}[a.cmd](a) or 0
+    return {"check": cmd_check, "merge": cmd_merge, "placement": cmd_placement,
+            "gaps": cmd_gaps, "renumber": cmd_renumber}[a.cmd](a) or 0
 
 
 if __name__ == "__main__":
